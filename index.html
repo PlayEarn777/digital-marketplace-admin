@@ -47,7 +47,7 @@ h1{font-size:clamp(26px,5vw,38px);margin:8px 0}p{color:var(--muted);line-height:
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 const SUPABASE_URL='https://xsplpdmycgzknpjujxes.supabase.co';
 const SUPABASE_KEY='sb_publishable_F63PGutizwy3D1-GU6LoFw_bpvwQb9a';
-const VAPID_PUBLIC_KEY='BFE4sAMHvgsJv8V4CQptuwagnCwn5Ummivb8joz8C9dYKpOBh5lejaqos1kfJm7yF0jTixQjvWFoAN E7GpRT1A'.replace(/ /g,'');
+const VAPID_PUBLIC_KEY='BG04sAMHjgstv4V4CQptuwagnCwn5UmkmCvb8joz8C9Yk4GHmV6NmqizWR8mnvYkhcI04sUL63hiaADROxqUU9Q'.replace(/ /g,'');
 const supabase=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const $=id=>document.getElementById(id);
 function message(t){$('loginMsg').textContent=t}
