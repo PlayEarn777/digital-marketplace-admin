@@ -193,7 +193,7 @@ async function openCustomer(id){
 async function openOrderChat(orderId){
  $('moduleStatus').textContent='Loading order conversation and attachments…';
  try{
-  await markAdminEventsRead(['order_message'],orderId);
+  await markAdminEventsRead(['order','order_message'],orderId);
   const {data:order,error:orderError}=await supabase.from('orders').select('id,order_code,user_id').eq('id',orderId).single();
   if(orderError)throw orderError;
   const {data:messages,error}=await supabase.from('order_messages').select('id,order_id,sender_id,sender_type,body,attachment_path,attachment_name,attachment_type,attachment_size,created_at').eq('order_id',orderId).order('created_at',{ascending:true}).limit(300);
@@ -314,7 +314,7 @@ function unreadEventBadge(type,id,orderMessage=false){
 async function markAdminEventsRead(types,orderId,entityId){
  const {data,error}=await supabase.from('admin_notifications').select('id,metadata,entity_id,event_type').in('event_type',types).is('read_at',null).limit(1000);
  if(error)return;
- const ids=(data||[]).filter(n=>entityId?n.entity_id===entityId:(!orderId||n.metadata?.order_id===orderId)).map(n=>n.id);
+ const ids=(data||[]).filter(n=>entityId?n.entity_id===entityId:(orderId?(n.event_type==='order_message'?n.metadata?.order_id===orderId:n.entity_id===orderId):true)).map(n=>n.id);
  if(ids.length){await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).in('id',ids);cachedUnreadAdminNotices=cachedUnreadAdminNotices.filter(n=>!ids.includes(n.id));refreshNotificationBadge(false);}
 }
 function startNotificationMonitoring(){
@@ -371,7 +371,6 @@ async function openModule(key){
  $('moduleTitle').textContent=key==='wallet'?'Wallet':modules[key]?.title||key;
  $('moduleStatus').textContent='Loading records securely…';$('moduleContent').innerHTML='';
  if(key==='notifications'){await openNotifications();return}
- if(key==='orders')await markAdminEventsRead(['order']);
  if(key==='customers')await markAdminEventsRead(['registration']);
  if(key==='wallet')await markAdminEventsRead(['deposit','withdrawal']);
  if(key==='wallet'){
@@ -403,7 +402,7 @@ async function openModule(key){
  $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 100 records. '+(data?.length||0)+' returned.');
  if(error){$('moduleContent').innerHTML='<div class="empty">'+esc(error.message)+'</div>';return}
  if(key==='orders'){
-  $('moduleContent').innerHTML=(data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+data.map(o=>'<tr><td>'+esc(o.order_code||o.id)+unreadEventBadge('order_message',o.id,true)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button><button class="secondary" data-open-order-chat="'+esc(o.id)+'" style="margin:6px 0 0 6px">Chat & files</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
+  $('moduleContent').innerHTML=(data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+data.map(o=>'<tr><td>'+esc(o.order_code||o.id)+unreadEventBadge('order',o.id)+unreadEventBadge('order_message',o.id,true)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button><button class="secondary" data-open-order-chat="'+esc(o.id)+'" style="margin:6px 0 0 6px">Chat & files</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
  }else if(key==='customers'){
   $('moduleContent').innerHTML='<input id="customerFilter" class="field" placeholder="Search username, name, Telegram ID or customer ID"><div id="customerRows"></div><div id="customerDetail" class="tile hidden" style="margin-top:18px"></div>';
   const draw=()=>{const q=$('customerFilter').value.toLowerCase();const filtered=(data||[]).filter(x=>[x.username,x.display_name,x.telegram_id,x.id].some(v=>String(v||'').toLowerCase().includes(q)));$('customerRows').innerHTML=filtered.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Telegram ID</th><th>Joined</th><th></th></tr></thead><tbody>'+filtered.map(x=>'<tr><td>'+esc(x.display_name||x.username||x.id)+unreadEventBadge('registration',x.id)+'<div class="count">'+esc(x.username||'')+'</div></td><td>'+esc(x.telegram_id)+'</td><td>'+esc(x.created_at)+'</td><td><button class="secondary" data-customer="'+esc(x.id)+'">Manage</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No matching customers.</div>';};
