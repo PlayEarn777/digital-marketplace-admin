@@ -32,6 +32,7 @@ h1{font-size:clamp(26px,5vw,38px);margin:8px 0}p{color:var(--muted);line-height:
 <article class="tile module" data-module="catalogue" role="button" tabindex="0"><h3>Catalogue</h3><p>Browse categories and products.</p></article>
 <article class="tile module" data-module="support" role="button" tabindex="0"><h3>Support inbox</h3><p>View support conversations and recent messages.</p></article>
 <article class="tile module" data-module="settings" role="button" tabindex="0"><h3>Platform settings</h3><p>View shared marketplace configuration.</p></article>
+<article class="tile module" data-module="notifications" role="button" tabindex="0"><h3>Notifications</h3><p>New registrations, orders, customer messages, deposits and withdrawals.</p></article>
 </div>
 <section id="moduleView" class="panel hidden" aria-live="polite">
 <div class="top"><div><div class="status">ADMIN MODULE</div><h2 id="moduleTitle">Module</h2></div><button id="backModules" class="secondary">Back</button></div>
@@ -167,10 +168,21 @@ async function openCatalogue(kind){
   });
  }));
 }
+async function openNotifications(){
+ const {data,error}=await supabase.from('admin_notifications').select('id,event_type,title,body,entity_table,entity_id,customer_id,created_at,read_at').order('created_at',{ascending:false}).limit(150);
+ if(error){$('moduleStatus').textContent='Notifications unavailable: '+error.message;return}
+ const rows=data||[],unread=rows.filter(x=>!x.read_at).length;
+ $('moduleStatus').textContent=rows.length+' recent events · '+unread+' unread';
+ $('moduleContent').innerHTML=rows.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><button class="secondary" id="markAllRead">Mark all as read</button><button class="secondary" id="refreshNotifications">Refresh</button></div><div style="display:grid;gap:10px">'+rows.map(n=>'<article class="tile" style="'+(!n.read_at?'border-color:var(--accent)':'')+'"><div style="display:flex;justify-content:space-between;gap:10px"><b>'+esc(n.title)+'</b><span class="count">'+esc(n.event_type)+'</span></div><p>'+esc(n.body)+'</p><div class="count">'+esc(n.created_at)+' · '+esc(n.customer_id||'')+'</div>'+(!n.read_at?'<button class="secondary" data-read-notice="'+esc(n.id)+'" style="margin-top:10px">Mark read</button>':'<span class="count">Read</span>')+'</article>').join('')+'</div>':'<div class="empty">No admin notifications yet. New activity will appear here.</div>';
+ $('refreshNotifications')?.addEventListener('click',()=>openNotifications());
+ $('markAllRead')?.addEventListener('click',async()=>{const {error:e}=await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).is('read_at',null);if(e){$('moduleStatus').textContent=e.message;return}await openNotifications()});
+ $('moduleContent').querySelectorAll('[data-read-notice]').forEach(b=>b.addEventListener('click',async()=>{const {error:e}=await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).eq('id',b.dataset.readNotice);if(e){$('moduleStatus').textContent=e.message;return}await openNotifications()}));
+}
 async function openModule(key){
  const view=$('moduleView');view.classList.remove('hidden');$('moduleGrid').classList.add('hidden');
  $('moduleTitle').textContent=key==='wallet'?'Wallet':modules[key]?.title||key;
  $('moduleStatus').textContent='Loading records securely…';$('moduleContent').innerHTML='';
+ if(key==='notifications'){await openNotifications();return}
  if(key==='wallet'){
   for(const name of ['deposits','withdrawals','transactions']){
    const cfg=modules[name],{data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
