@@ -32,7 +32,7 @@ h1{font-size:clamp(26px,5vw,38px);margin:8px 0}p{color:var(--muted);line-height:
 <article class="tile module" data-module="catalogue" role="button" tabindex="0"><h3>Catalogue</h3><p>Browse categories and products.</p></article>
 <article class="tile module" data-module="support" role="button" tabindex="0"><h3>Support inbox</h3><p>View support conversations and recent messages.</p></article>
 <article class="tile module" data-module="settings" role="button" tabindex="0"><h3>Platform settings</h3><p>View shared marketplace configuration.</p></article>
-<article class="tile module" data-module="notifications" role="button" tabindex="0"><h3>Notifications</h3><p>New registrations, orders, customer messages, deposits and withdrawals.</p></article>
+<article class="tile module" data-module="notifications" role="button" tabindex="0" style="position:relative"><span id="notificationBadge" style="display:none;position:absolute;top:12px;right:12px;min-width:27px;height:27px;padding:0 7px;border-radius:99px;background:#e32636;color:white;font-weight:900;font-size:13px;align-items:center;justify-content:center;box-shadow:0 0 0 2px #121d31">0</span><h3>Notifications</h3><p>New registrations, orders, customer messages, deposits and withdrawals.</p></article>
 </div>
 <section id="moduleView" class="panel hidden" aria-live="polite">
 <div class="top"><div><div class="status">ADMIN MODULE</div><h2 id="moduleTitle">Module</h2></div><button id="backModules" class="secondary">Back</button></div>
@@ -57,6 +57,7 @@ async function verifyAdmin(session){
   await supabase.auth.signOut();$('dashboard').classList.add('hidden');$('login').classList.remove('hidden');message('Your account could not be verified as an administrator. Please check the account or contact the project owner.');return;
  }
  $('connection').textContent='Connected to TEST backend. Administrator permission confirmed.';
+ startNotificationMonitoring();
 }
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginBtn').disabled=true;message('Signing in and checking admin access…');
@@ -196,11 +197,36 @@ async function openCatalogue(kind){
   });
  }));
 }
+let lastUnreadCount=null,lastNewestNotification=null,notificationAudio=null;
+const notificationSoundUrl='https://sfxmint.com/dl/ready-chime-07.mp3';
+function playNotificationSound(){
+ try{
+  if(!notificationAudio)notificationAudio=new Audio(notificationSoundUrl);
+  notificationAudio.currentTime=0;notificationAudio.volume=0.65;
+  const p=notificationAudio.play();if(p&&p.catch)p.catch(()=>{});
+ }catch(e){}
+}
+async function refreshNotificationBadge(playOnIncrease=false){
+ const {data,error}=await supabase.from('admin_notifications').select('id,read_at,created_at').order('created_at',{ascending:false}).limit(150);
+ if(error)return;
+ const unread=(data||[]).filter(n=>!n.read_at).length;
+ const badge=$('notificationBadge');
+ if(badge){badge.textContent=unread>99?'99+':String(unread);badge.style.display=unread?'inline-flex':'none'}
+ if(playOnIncrease&&lastUnreadCount!==null&&unread>lastUnreadCount)playNotificationSound();
+ lastUnreadCount=unread;
+ lastNewestNotification=data?.[0]?.id||null;
+}
+function startNotificationMonitoring(){
+ refreshNotificationBadge(false);
+ if(window.adminNotificationPoll)clearInterval(window.adminNotificationPoll);
+ window.adminNotificationPoll=setInterval(()=>refreshNotificationBadge(true),12000);
+}
 async function openNotifications(){
  const {data,error}=await supabase.from('admin_notifications').select('id,event_type,title,body,entity_table,entity_id,customer_id,created_at,read_at').order('created_at',{ascending:false}).limit(150);
  if(error){$('moduleStatus').textContent='Notifications unavailable: '+error.message;return}
  const rows=data||[],unread=rows.filter(x=>!x.read_at).length;
  $('moduleStatus').textContent=rows.length+' recent events · '+unread+' unread';
+ refreshNotificationBadge(false);
  $('moduleContent').innerHTML=rows.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><button class="secondary" id="markAllRead">Mark all as read</button><button class="secondary" id="refreshNotifications">Refresh</button></div><div style="display:grid;gap:10px">'+rows.map(n=>'<article class="tile" style="'+(!n.read_at?'border-color:var(--accent)':'')+'"><div style="display:flex;justify-content:space-between;gap:10px"><b>'+esc(n.title)+'</b><span class="count">'+esc(n.event_type)+'</span></div><p>'+esc(n.body)+'</p><div class="count">'+esc(n.created_at)+' · '+esc(n.customer_id||'')+'</div>'+(!n.read_at?'<button class="secondary" data-read-notice="'+esc(n.id)+'" style="margin-top:10px">Mark read</button>':'<span class="count">Read</span>')+'</article>').join('')+'</div>':'<div class="empty">No admin notifications yet. New activity will appear here.</div>';
  $('refreshNotifications')?.addEventListener('click',()=>openNotifications());
  $('markAllRead')?.addEventListener('click',async()=>{const {error:e}=await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).is('read_at',null);if(e){$('moduleStatus').textContent=e.message;return}await openNotifications()});
