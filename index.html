@@ -66,7 +66,7 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 $('logout').addEventListener('click',async()=>{await supabase.auth.signOut();$('dashboard').classList.add('hidden');$('login').classList.remove('hidden');message('You have signed out.')});
 const modules={
- orders:{title:'Orders & delivery',table:'orders',columns:['order_code','status','total','currency','created_at','user_id']},
+ orders:{title:'Orders & delivery',table:'orders',columns:['id','order_code','status','total','currency','created_at','user_id']},
  customers:{title:'Customers',table:'profiles',columns:['username','display_name','telegram_id','referral_code','created_at','id']},
  deposits:{title:'Deposits',table:'deposits',columns:['amount','currency','payment_method','payment_reference','status','created_at','user_id']},
  withdrawals:{title:'Withdrawals',table:'withdrawals',columns:['amount','currency','payment_method','destination','status','created_at','user_id']},
@@ -81,29 +81,73 @@ function renderRows(rows,columns){
  if(!rows||!rows.length)return '<div class="empty">No records found.</div>';
  return '<div class="table-wrap"><table class="data-table"><thead><tr>'+columns.map(c=>'<th>'+c.replaceAll('_',' ')+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(c=>'<td>'+safeCell(row[c]).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+function esc(v){return safeCell(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")}
+async function walletAction(action,payload){
+ const {data,error}=await supabase.functions.invoke('wallet-operations',{body:{action,...payload}});
+ if(error) throw new Error(error.message||'Wallet action failed');
+ if(!data||data.error||data.ok===false) throw new Error(data?.error||'Wallet action failed');
+ return data;
+}
+async function reviewWallet(kind,id,decision){
+ const label=kind==='deposit'?'deposit':'withdrawal';
+ if(!confirm('Confirm '+decision+' this '+label+'?'))return;
+ $('moduleStatus').textContent='Processing secure '+label+' review…';
+ try{
+  await walletAction(kind==='deposit'?'review_deposit':'review_withdrawal',kind==='deposit'?{deposit_id:id,decision}:{withdrawal_id:id,decision});
+  $('moduleStatus').textContent='Successfully processed '+label+'. Refreshing…';await openModule('wallet');
+ }catch(e){$('moduleStatus').textContent='Action failed: '+e.message}
+}
+async function changeOrderStatus(id,status){
+ if(!confirm('Change this order status to '+status+'?'))return;
+ $('moduleStatus').textContent='Updating order securely…';
+ const {error}=await supabase.from('orders').update({status,updated_at:new Date().toISOString()}).eq('id',id);
+ if(error){$('moduleStatus').textContent='Order update failed: '+error.message;return}
+ $('moduleStatus').textContent='Order status updated.';await openModule('orders');
+}
+function renderWalletRows(rows,columns,kind){
+ if(!rows||!rows.length)return '<div class="empty">No records found.</div>';
+ const heads=columns.map(c=>'<th>'+esc(c.replaceAll('_',' '))+'</th>').join('')+'<th>Admin action</th>';
+ const body=rows.map(row=>{
+  let actions='—';
+  if(kind==='deposit'&&['pending','under_review'].includes(row.status))actions='<button class="secondary" data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="approve">Approve</button> <button data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="reject">Reject</button>';
+  if(kind==='withdrawal'&&row.status==='pending')actions='<button class="secondary" data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="approve">Approve</button> <button data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="reject">Reject</button>';
+  if(kind==='withdrawal'&&row.status==='approved')actions='<button data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="paid">Mark paid</button>';
+  return '<tr>'+columns.map(k=>'<td>'+esc(row[k])+'</td>').join('')+'<td>'+actions+'</td></tr>';
+ }).join('');
+ return '<div class="table-wrap"><table class="data-table"><thead><tr>'+heads+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+}
 async function openModule(key){
  const view=$('moduleView');view.classList.remove('hidden');$('moduleGrid').classList.add('hidden');
  $('moduleTitle').textContent=key==='wallet'?'Wallet':modules[key]?.title||key;
  $('moduleStatus').textContent='Loading records securely…';$('moduleContent').innerHTML='';
  if(key==='wallet'){
-   const names=['deposits','withdrawals','transactions'];
-   for(const name of names){
-     const cfg=modules[name];const {data,error}=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
+   for(const name of ['deposits','withdrawals','transactions']){
+     const cfg=modules[name];const {data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
      const heading=document.createElement('h3');heading.textContent=cfg.title;$('moduleContent').appendChild(heading);
-     const holder=document.createElement('div');holder.innerHTML=error?'<div class="empty">Could not load '+cfg.title+': '+error.message+'</div>':renderRows(data,cfg.columns);$('moduleContent').appendChild(holder);
+     const holder=document.createElement('div');
+     holder.innerHTML=error?'<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>':(name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,' '+name.slice(0,-1)));
+     $('moduleContent').appendChild(holder);
    }
-   $('moduleStatus').textContent='Showing the latest 50 records per wallet section, subject to admin access policies.';return;
+   $('moduleStatus').textContent='Wallet reviews use authenticated server-side approval functions. Confirm each decision carefully.';return;
  }
  if(key==='support'){
-   const cfg=modules.threads;const {data,error}=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('updated_at',{ascending:false}).limit(50);
+   const cfg=modules.threads;const {data,error}=await supabase.from(cfg.table).select('id,'+cfg.columns.join(',')).order('updated_at',{ascending:false}).limit(50);
    $('moduleStatus').textContent=error?'Could not load support conversations.':'Latest 50 support conversations.';
-   $('moduleContent').innerHTML=error?'<div class="empty">'+error.message+'</div>':renderRows(data,cfg.columns);return;
+   $('moduleContent').innerHTML=error?'<div class="empty">'+esc(error.message)+'</div>':renderRows(data,cfg.columns);return;
  }
  const cfg=modules[key];if(!cfg){$('moduleStatus').textContent='Unknown module';return}
  const {data,error}=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('created_at',{ascending:false}).limit(100);
  $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 100 records. '+(data?.length||0)+' returned.');
- $('moduleContent').innerHTML=error?'<div class="empty">'+error.message+'</div>':renderRows(data,cfg.columns);
+ if(error){$('moduleContent').innerHTML='<div class="empty">'+esc(error.message)+'</div>';return}
+ if(key==='orders'){
+  const rows=data||[];
+  $('moduleContent').innerHTML=rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+rows.map(o=>'<tr><td>'+esc(o.order_code||o.id)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
+ }else $('moduleContent').innerHTML=renderRows(data,cfg.columns);
 }
+$('moduleContent').addEventListener('click',async e=>{
+ const w=e.target.closest('[data-wallet-kind]');if(w){await reviewWallet(w.dataset.walletKind,w.dataset.walletId,w.dataset.decision);return}
+ const o=e.target.closest('[data-save-order]');if(o){const sel=$('moduleContent').querySelector('[data-order-status="'+o.dataset.saveOrder+'"]');if(sel)await changeOrderStatus(o.dataset.saveOrder,sel.value)}
+});
 document.querySelectorAll('.module').forEach(card=>{
  const open=()=>openModule(card.dataset.module);
  card.addEventListener('click',open);
