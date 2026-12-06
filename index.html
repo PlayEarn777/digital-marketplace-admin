@@ -226,12 +226,45 @@ async function openNotifications(){
  const {data,error}=await supabase.from('admin_notifications').select('id,event_type,title,body,entity_table,entity_id,customer_id,created_at,read_at').order('created_at',{ascending:false}).limit(150);
  if(error){$('moduleStatus').textContent='Notifications unavailable: '+error.message;return}
  const rows=data||[],unread=rows.filter(x=>!x.read_at).length;
- $('moduleStatus').textContent=rows.length+' recent events · '+unread+' unread';
+ const messageRows=rows.filter(n=>n.event_type==='message'&&n.customer_id);
+ const otherRows=rows.filter(n=>!(n.event_type==='message'&&n.customer_id));
+ const customerIds=[...new Set(messageRows.map(n=>n.customer_id))];
+ let profileMap={};
+ if(customerIds.length){
+  const {data:profiles}=await supabase.from('profiles').select('id,display_name,username').in('id',customerIds);
+  (profiles||[]).forEach(p=>profileMap[p.id]=p);
+ }
+ const grouped=new Map();
+ messageRows.forEach(n=>{
+  if(!grouped.has(n.customer_id))grouped.set(n.customer_id,[]);
+  grouped.get(n.customer_id).push(n);
+ });
+ const customerCards=[...grouped.entries()].map(([customerId,items])=>{
+  const p=profileMap[customerId]||{},name=p.display_name||p.username||('Customer '+customerId.slice(0,8));
+  const latest=items[0],pending=items.filter(x=>!x.read_at).length;
+  return '<article class="tile" style="cursor:pointer;border-color:'+(pending?'var(--accent)':'var(--line)')+'" data-customer-chat="'+esc(customerId)+'" data-message-id="'+esc(latest.entity_id||'')+'"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><b>'+esc(name)+'</b><span class="count">'+items.length+' message'+(items.length===1?'':'s')+(pending?' · '+pending+' unread':'')+'</span></div><p style="margin:8px 0;color:var(--white)">'+esc(latest.body||'New customer message')+'</p><div class="count">'+esc(latest.created_at)+' · '+esc(p.username?'@'+p.username:customerId)+'</div><button class="secondary" style="margin-top:10px" data-customer-chat="'+esc(customerId)+'" data-message-id="'+esc(latest.entity_id||'')+'">Open chat</button></article>';
+ }).join('');
+ const otherCards=otherRows.map(n=>'<article class="tile" style="'+(!n.read_at?'border-color:var(--accent)':'')+'"><div style="display:flex;justify-content:space-between;gap:10px"><b>'+esc(n.title)+'</b><span class="count">'+esc(n.event_type)+'</span></div><p>'+esc(n.body)+'</p><div class="count">'+esc(n.created_at)+'</div>'+(!n.read_at?'<button class="secondary" data-read-notice="'+esc(n.id)+'" style="margin-top:10px">Mark read</button>':'<span class="count">Read</span>')+'</article>').join('');
+ $('moduleStatus').textContent=customerIds.length+' customer conversations · '+rows.length+' recent events · '+unread+' unread';
  refreshNotificationBadge(false);
- $('moduleContent').innerHTML=rows.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><button class="secondary" id="markAllRead">Mark all as read</button><button class="secondary" id="refreshNotifications">Refresh</button></div><div style="display:grid;gap:10px">'+rows.map(n=>'<article class="tile" style="'+(!n.read_at?'border-color:var(--accent)':'')+'"><div style="display:flex;justify-content:space-between;gap:10px"><b>'+esc(n.title)+'</b><span class="count">'+esc(n.event_type)+'</span></div><p>'+esc(n.body)+'</p><div class="count">'+esc(n.created_at)+' · '+esc(n.customer_id||'')+'</div>'+(!n.read_at?'<button class="secondary" data-read-notice="'+esc(n.id)+'" style="margin-top:10px">Mark read</button>':'<span class="count">Read</span>')+'</article>').join('')+'</div>':'<div class="empty">No admin notifications yet. New activity will appear here.</div>';
+ $('moduleContent').innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><button class="secondary" id="markAllRead">Mark all as read</button><button class="secondary" id="refreshNotifications">Refresh</button></div>'+(customerCards?'<h3>Customer messages</h3><div style="display:grid;gap:10px;margin-bottom:22px">'+customerCards+'</div>':'')+(otherCards?'<h3>Other notifications</h3><div style="display:grid;gap:10px">'+otherCards+'</div>':'')+(!rows.length?'<div class="empty">No admin notifications yet. New activity will appear here.</div>':'');
  $('refreshNotifications')?.addEventListener('click',()=>openNotifications());
  $('markAllRead')?.addEventListener('click',async()=>{const {error:e}=await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).is('read_at',null);if(e){$('moduleStatus').textContent=e.message;return}await openNotifications()});
  $('moduleContent').querySelectorAll('[data-read-notice]').forEach(b=>b.addEventListener('click',async()=>{const {error:e}=await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).eq('id',b.dataset.readNotice);if(e){$('moduleStatus').textContent=e.message;return}await openNotifications()}));
+ $('moduleContent').querySelectorAll('[data-customer-chat]').forEach(b=>b.addEventListener('click',async()=>{
+  const customerId=b.dataset.customerChat,messageId=b.dataset.messageId;
+  if(messageId){
+   const {data:msg,error:msgError}=await supabase.from('support_messages').select('thread_id').eq('id',messageId).maybeSingle();
+   if(!msgError&&msg?.thread_id){
+    await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).eq('customer_id',customerId).eq('event_type','message').is('read_at',null);
+    await openSupportThread(msg.thread_id,(profileMap[customerId]?.display_name||profileMap[customerId]?.username||'Customer')+' chat');return;
+   }
+  }
+  const {data:threads,error:threadError}=await supabase.from('support_threads').select('id,subject,updated_at').eq('user_id',customerId).order('updated_at',{ascending:false}).limit(1);
+  if(threadError||!threads?.length){$('moduleStatus').textContent='No support chat found for this customer yet.';return}
+  await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).eq('customer_id',customerId).eq('event_type','message').is('read_at',null);
+  await openSupportThread(threads[0].id,threads[0].subject||'Customer chat');
+ }));
 }
 async function openModule(key){
  const view=$('moduleView');view.classList.remove('hidden');$('moduleGrid').classList.add('hidden');
