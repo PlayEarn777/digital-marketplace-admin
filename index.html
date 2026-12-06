@@ -212,9 +212,10 @@ async function refreshNotificationBadge(playOnIncrease=false){
  const unread=(data||[]).filter(n=>!n.read_at).length;
  const badge=$('notificationBadge');
  if(badge){badge.textContent=unread>99?'99+':String(unread);badge.style.display=unread?'inline-flex':'none'}
- if(playOnIncrease&&lastUnreadCount!==null&&unread>lastUnreadCount)playNotificationSound();
+ const newest=data?.[0]?.id||null;
+ if(playOnIncrease&&lastNewestNotification!==null&&newest&&newest!==lastNewestNotification)playNotificationSound();
  lastUnreadCount=unread;
- lastNewestNotification=data?.[0]?.id||null;
+ lastNewestNotification=newest;
 }
 function startNotificationMonitoring(){
  refreshNotificationBadge(false);
