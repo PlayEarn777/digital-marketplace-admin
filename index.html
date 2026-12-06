@@ -377,7 +377,14 @@ async function openModule(key){
   for(const name of ['deposits','withdrawals','transactions']){
    const cfg=modules[name],{data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
    const heading=document.createElement('h3');heading.textContent=cfg.title;$('moduleContent').appendChild(heading);
-   const holder=document.createElement('div');holder.innerHTML=error?'<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>':(name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,name==='deposits'?'deposit':'withdrawal'));$('moduleContent').appendChild(holder);
+   const holder=document.createElement('div');
+   if(error)holder.innerHTML='<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>';
+   else if(name==='deposits'){
+    holder.innerHTML='<input id="depositTxSearch" class="field" style="margin-bottom:10px" placeholder="Search deposit by Transaction ID (TXID), Deposit ID or Customer ID"><div id="depositTxHint" class="count" style="margin:0 0 10px">Showing '+(data||[]).length+' latest deposit requests</div><div id="depositRows"></div>';
+    const drawDeposits=()=>{const q=($('depositTxSearch').value||'').trim().toLowerCase();const filtered=(data||[]).filter(row=>[row.payment_reference,row.id,row.user_id].some(v=>String(v||'').toLowerCase().includes(q)));$('depositTxHint').textContent='Showing '+filtered.length+' of '+(data||[]).length+' loaded deposit requests';$('depositRows').innerHTML=renderWalletRows(filtered,cfg.columns,'deposit')};
+    $('depositTxSearch').addEventListener('input',drawDeposits);drawDeposits();
+   }else holder.innerHTML=name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,'withdrawal');
+   $('moduleContent').appendChild(holder);
   }
   $('moduleStatus').textContent='Wallet reviews use authenticated server-side approval functions. Confirm each decision carefully.';return;
  }
