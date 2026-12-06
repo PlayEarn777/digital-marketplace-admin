@@ -389,6 +389,7 @@ async function openModule(key){
    if(error)holder.innerHTML='<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>';
    else if(name==='deposits'){
     holder.innerHTML='<input id="depositTxSearch" class="field" style="margin-bottom:10px" placeholder="Search deposit by Transaction ID (TXID), Deposit ID or Customer ID"><div id="depositTxHint" class="count" style="margin:0 0 10px">Showing '+(data||[]).length+' pending deposit requests</div><div id="depositRows"></div>';
+    $('moduleContent').appendChild(holder);
     const drawDeposits=()=>{const q=($('depositTxSearch').value||'').trim().toLowerCase();const filtered=(data||[]).filter(row=>[row.payment_reference,row.id,row.user_id,row.username,row.display_name].some(v=>String(v||'').toLowerCase().includes(q)));$('depositTxHint').textContent='Showing '+filtered.length+' of '+(data||[]).length+' pending deposit requests';$('depositRows').innerHTML=renderWalletRows(filtered,cfg.columns,'deposit')};
     $('depositTxSearch').addEventListener('input',drawDeposits);drawDeposits();
    }else holder.innerHTML=name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,'withdrawal');
