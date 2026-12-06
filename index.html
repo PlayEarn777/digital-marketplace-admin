@@ -398,8 +398,8 @@ async function openModule(key){
  }
  if(key==='catalogue'){await openCatalogue('categories');const toggle=document.createElement('div');toggle.style.marginTop='14px';toggle.innerHTML='<button class="secondary" id="showProducts">Manage products</button> <button class="secondary" id="showCategories">Manage categories</button>';$('moduleContent').prepend(toggle);$('showProducts').onclick=()=>openCatalogue('products');$('showCategories').onclick=()=>openCatalogue('categories');return}
  const cfg=modules[key];if(!cfg){$('moduleStatus').textContent='Unknown module';return}
- const {data,error}=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('created_at',{ascending:false}).limit(100);
- $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 100 records. '+(data?.length||0)+' returned.');
+ const {data,error}=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('created_at',{ascending:false}).limit(key==='orders'?1000:100);
+ $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 1000 records. '+(data?.length||0)+' returned.');
  if(error){$('moduleContent').innerHTML='<div class="empty">'+esc(error.message)+'</div>';return}
  if(key==='orders'){
   $('moduleContent').innerHTML='<input id="orderSearch" class="field" style="margin-bottom:12px" placeholder="Search by Customer ID, Order ID or Order Code"><div id="orderSearchHint" class="count" style="margin:0 0 10px">Showing latest '+(data||[]).length+' orders</div><div id="orderRows"></div>';
