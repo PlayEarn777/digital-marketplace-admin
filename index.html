@@ -24,7 +24,7 @@ h1{font-size:clamp(26px,5vw,38px);margin:8px 0}p{color:var(--muted);line-height:
 <section id="dashboard" class="hidden">
 <div class="top"><div><div class="status">● SECURE SESSION</div><h1>Control center</h1><p>Manage your marketplace from one independent panel.</p></div><button id="logout" class="secondary">Sign out</button></div>
 <div class="panel"><strong>Backend connection</strong><p id="connection">Checking administrator permissions…</p></div>
-<div class="panel" id="pushPanel"><strong>Android push alerts</strong><p id="pushStatus">Enable notifications on this device to receive new orders, messages and wallet alerts even when the admin panel is closed.</p><button id="enablePush" class="secondary" type="button">Enable push notifications</button></div>
+<div class="panel" id="pushPanel"><strong>Android & PC push alerts</strong><p id="pushStatus">Enable notifications separately on each device (Android phone and PC) to receive new orders, customer messages and wallet alerts even when the admin panel is closed.</p><button id="enablePush" class="secondary" type="button">Enable push on this device</button></div>
 <h2 class="section-title">Management modules</h2>
 <div class="grid" id="moduleGrid">
 <article class="tile module" data-module="orders" role="button" tabindex="0"><h3>Orders & delivery</h3><p>Open orders, inspect details and delivery status.</p></article>
@@ -54,13 +54,13 @@ function message(t){$('loginMsg').textContent=t}
 function urlBase64ToUint8Array(value){const pad='='.repeat((4-value.length%4)%4);const raw=atob((value+pad).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from([...raw].map(ch=>ch.charCodeAt(0)))}
 async function updatePushStatus(){
  const button=$('enablePush'),status=$('pushStatus');if(!button||!status)return;
- if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window)){button.disabled=true;status.textContent='Push notifications are not supported by this browser. Use Chrome on Android.';return}
+ if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window)){button.disabled=true;status.textContent='Push notifications are not supported by this browser. Use Chrome on Android or a supported desktop browser.';return}
  const {data,error}=await supabase.functions.invoke('admin-push',{body:{action:'status'}});
  if(error){status.textContent='Push setup is not ready yet. '+error.message;return}
  const sub=await (await navigator.serviceWorker.ready).pushManager.getSubscription();
  const enabled=!!sub&&!!data?.enabled;
- button.textContent=enabled?'Disable push notifications':'Enable push notifications';
- status.textContent=enabled?'This device is registered for background admin alerts.':'Push alerts are off on this device.';
+ button.textContent=enabled?'Disable push on this device':'Enable push on this device';
+ status.textContent=enabled?'This browser on this device is registered for background admin alerts.':'Push alerts are not enabled in this browser on this device.';
 }
 async function togglePush(){
  const button=$('enablePush'),status=$('pushStatus');button.disabled=true;
@@ -76,7 +76,7 @@ async function togglePush(){
    const subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(VAPID_PUBLIC_KEY)});
    const {error}=await supabase.functions.invoke('admin-push',{body:{action:'subscribe',subscription:subscription.toJSON()}});
    if(error){await subscription.unsubscribe();throw error}
-   status.textContent='This device is registered. Background alerts will start after the server push secrets and notification webhook are configured.';
+   status.textContent='This device is registered. This device is registered for background alerts. Keep browser notifications allowed.';
   }
   await updatePushStatus();
  }catch(e){status.textContent=e.message||String(e)}finally{button.disabled=false}
