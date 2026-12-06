@@ -148,12 +148,13 @@ function renderWalletRows(rows,columns,kind){
   if(kind==='deposit'&&['pending','under_review'].includes(row.status))actions='<button class="secondary" data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="approve">Approve</button> <button data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="reject">Reject</button>';
   if(kind==='withdrawal'&&row.status==='pending')actions='<button class="secondary" data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="approve">Approve</button> <button data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="reject">Reject</button>';
   if(kind==='withdrawal'&&row.status==='approved')actions='<button data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="paid">Mark paid</button>';
-  return '<tr>'+columns.map(k=>'<td>'+esc(row[k])+'</td>').join('')+'<td>'+actions+'</td></tr>';
+  return '<tr>'+columns.map(k=>'<td>'+esc(row[k])+'</td>').join('')+'<td>'+unreadEventBadge(kind,row.id)+actions+'</td></tr>';
  }).join('');
  return '<div class="table-wrap"><table class="data-table"><thead><tr>'+heads+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
 let activeSupportThread=null;
 async function openCustomer(id){
+ await markAdminEventsRead(['registration'],null,id);
  const panel=$('customerDetail');
  panel.classList.remove('hidden');
  panel.textContent='Loading secure customer details…';
@@ -280,7 +281,7 @@ async function openCatalogue(kind){
   });
  }));
 }
-let lastUnreadCount=null,lastNewestNotification=null,notificationAudio=null;
+let lastUnreadCount=null,lastNewestNotification=null,notificationAudio=null,cachedUnreadAdminNotices=[];
 const notificationSoundUrl='https://sfxmint.com/dl/ready-chime-07.mp3';
 function playNotificationSound(){
  try{
@@ -293,7 +294,7 @@ function setSectionBadge(section,count){const b=document.querySelector('[data-se
 async function refreshNotificationBadge(playOnIncrease=false){
  const {data,error}=await supabase.from('admin_notifications').select('id,event_type,metadata,read_at,created_at').order('created_at',{ascending:false}).limit(1000);
  if(error)return;
- const rows=data||[],unreadRows=rows.filter(n=>!n.read_at),unread=unreadRows.length;
+ const rows=data||[],unreadRows=rows.filter(n=>!n.read_at),unread=unreadRows.length;cachedUnreadAdminNotices=unreadRows;
  const counts={orders:0,customers:0,wallet:0,support:0};
  unreadRows.forEach(n=>{if(n.event_type==='order'||n.event_type==='order_message')counts.orders++;else if(n.event_type==='registration')counts.customers++;else if(n.event_type==='deposit'||n.event_type==='withdrawal')counts.wallet++;else if(n.event_type==='message')counts.support++;});
  Object.keys(counts).forEach(k=>setSectionBadge(k,counts[k]));
@@ -303,11 +304,18 @@ async function refreshNotificationBadge(playOnIncrease=false){
  if(playOnIncrease&&lastNewestNotification!==null&&newest&&newest!==lastNewestNotification)playNotificationSound();
  lastUnreadCount=unread;lastNewestNotification=newest;
 }
-async function markAdminEventsRead(types,orderId){
- const {data,error}=await supabase.from('admin_notifications').select('id,metadata').in('event_type',types).is('read_at',null).limit(1000);
+function unreadEventBadge(type,id,orderMessage=false){
+ const rows=cachedUnreadAdminNotices.filter(n=>n.event_type===type&&(orderMessage?n.metadata?.order_id===id:n.entity_id===id));
+ if(!rows.length)return '';
+ const count=rows.length,label=count>99?'99+':String(count);
+ if(orderMessage)return '<span title="'+count+' unread order messages" style="display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 7px;border-radius:99px;background:#e32636;color:#fff;font-size:11px;font-weight:900;margin-left:6px">'+label+'</span>';
+ return '<button type="button" data-mark-admin-event="'+esc(type)+'" data-mark-admin-id="'+esc(id)+'" style="display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:99px;background:#e32636;color:#fff;font-size:10px;font-weight:900;padding:5px 8px;margin-left:6px">NEW · '+label+'</button>';
+}
+async function markAdminEventsRead(types,orderId,entityId){
+ const {data,error}=await supabase.from('admin_notifications').select('id,metadata,entity_id,event_type').in('event_type',types).is('read_at',null).limit(1000);
  if(error)return;
- const ids=(data||[]).filter(n=>!orderId||n.metadata?.order_id===orderId).map(n=>n.id);
- if(ids.length){await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).in('id',ids);refreshNotificationBadge(false);}
+ const ids=(data||[]).filter(n=>entityId?n.entity_id===entityId:(!orderId||n.metadata?.order_id===orderId)).map(n=>n.id);
+ if(ids.length){await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).in('id',ids);cachedUnreadAdminNotices=cachedUnreadAdminNotices.filter(n=>!ids.includes(n.id));refreshNotificationBadge(false);}
 }
 function startNotificationMonitoring(){
  refreshNotificationBadge(false);
@@ -395,15 +403,16 @@ async function openModule(key){
  $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 100 records. '+(data?.length||0)+' returned.');
  if(error){$('moduleContent').innerHTML='<div class="empty">'+esc(error.message)+'</div>';return}
  if(key==='orders'){
-  $('moduleContent').innerHTML=(data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+data.map(o=>'<tr><td>'+esc(o.order_code||o.id)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button><button class="secondary" data-open-order-chat="'+esc(o.id)+'" style="margin:6px 0 0 6px">Chat & files</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
+  $('moduleContent').innerHTML=(data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+data.map(o=>'<tr><td>'+esc(o.order_code||o.id)+unreadEventBadge('order_message',o.id,true)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button><button class="secondary" data-open-order-chat="'+esc(o.id)+'" style="margin:6px 0 0 6px">Chat & files</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
  }else if(key==='customers'){
   $('moduleContent').innerHTML='<input id="customerFilter" class="field" placeholder="Search username, name, Telegram ID or customer ID"><div id="customerRows"></div><div id="customerDetail" class="tile hidden" style="margin-top:18px"></div>';
-  const draw=()=>{const q=$('customerFilter').value.toLowerCase();const filtered=(data||[]).filter(x=>[x.username,x.display_name,x.telegram_id,x.id].some(v=>String(v||'').toLowerCase().includes(q)));$('customerRows').innerHTML=filtered.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Telegram ID</th><th>Joined</th><th></th></tr></thead><tbody>'+filtered.map(x=>'<tr><td>'+esc(x.display_name||x.username||x.id)+'<div class="count">'+esc(x.username||'')+'</div></td><td>'+esc(x.telegram_id)+'</td><td>'+esc(x.created_at)+'</td><td><button class="secondary" data-customer="'+esc(x.id)+'">Manage</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No matching customers.</div>';};
+  const draw=()=>{const q=$('customerFilter').value.toLowerCase();const filtered=(data||[]).filter(x=>[x.username,x.display_name,x.telegram_id,x.id].some(v=>String(v||'').toLowerCase().includes(q)));$('customerRows').innerHTML=filtered.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Telegram ID</th><th>Joined</th><th></th></tr></thead><tbody>'+filtered.map(x=>'<tr><td>'+esc(x.display_name||x.username||x.id)+unreadEventBadge('registration',x.id)+'<div class="count">'+esc(x.username||'')+'</div></td><td>'+esc(x.telegram_id)+'</td><td>'+esc(x.created_at)+'</td><td><button class="secondary" data-customer="'+esc(x.id)+'">Manage</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No matching customers.</div>';};
   $('customerFilter').addEventListener('input',draw);draw();
   $('customerRows').addEventListener('click',async e=>{const b=e.target.closest('[data-customer]');if(!b)return;await openCustomer(b.dataset.customer)});
  }else $('moduleContent').innerHTML=renderRows(data,cfg.columns);
 }
 $('moduleContent').addEventListener('click',async e=>{
+ const notice=e.target.closest('[data-mark-admin-event]');if(notice){const type=notice.dataset.markAdminEvent,id=notice.dataset.markAdminId;notice.remove();await markAdminEventsRead([type],null,id);return}
  const w=e.target.closest('[data-wallet-kind]');if(w){await reviewWallet(w.dataset.walletKind,w.dataset.walletId,w.dataset.decision);return}
  const chat=e.target.closest('[data-open-order-chat]');if(chat){await openOrderChat(chat.dataset.openOrderChat);return}
  const o=e.target.closest('[data-save-order]');if(o){const sel=$('moduleContent').querySelector('[data-order-status="'+o.dataset.saveOrder+'"]');if(sel)await changeOrderStatus(o.dataset.saveOrder,sel.value)}
