@@ -189,6 +189,51 @@ async function openCustomer(id){
   });
  }catch(err){panel.textContent='Customer details failed: '+err.message}
 }
+async function openOrderChat(orderId){
+ $('moduleStatus').textContent='Loading order conversation and attachments…';
+ try{
+  const {data:order,error:orderError}=await supabase.from('orders').select('id,order_code,user_id').eq('id',orderId).single();
+  if(orderError)throw orderError;
+  const {data:messages,error}=await supabase.from('order_messages').select('id,order_id,sender_id,sender_type,body,attachment_path,attachment_name,attachment_type,attachment_size,created_at').eq('order_id',orderId).order('created_at',{ascending:true}).limit(300);
+  if(error)throw error;
+  const signed=await Promise.all((messages||[]).map(async m=>{
+   if(m.attachment_path){
+    const {data:link,error:linkError}=await supabase.storage.from('order-delivery-files').createSignedUrl(m.attachment_path,3600,{download:m.attachment_name||true});
+    m.downloadUrl=link?.signedUrl||null;m.linkError=linkError?.message||null;
+   }
+   return m;
+  }));
+  $('moduleTitle').textContent='Order chat · '+(order.order_code||order.id);
+  $('moduleStatus').textContent=signed.length+' messages · customer '+order.user_id;
+  $('moduleContent').innerHTML='<button class="secondary" id="orderChatBack">Back to orders</button><div style="display:grid;gap:10px;margin:16px 0">'+(signed.length?signed.map(m=>'<article class="tile"><div class="count">'+esc(m.sender_type==='admin'?'ADMIN':'CUSTOMER')+' · '+esc(m.created_at)+'</div><p style="white-space:pre-wrap;color:var(--white);margin:8px 0">'+esc(m.body||'')+'</p>'+(m.attachment_name?'<div style="margin-top:8px;padding:10px;background:#0b1425;border-radius:10px"><b>📎 '+esc(m.attachment_name)+'</b><div class="count">'+esc(m.attachment_size?Math.ceil(m.attachment_size/1024)+' KB':'File attachment')+'</div>'+(m.downloadUrl?'<a href="'+esc(m.downloadUrl)+'" target="_blank" rel="noopener" download style="display:inline-block;margin-top:8px;color:#9fc0ff">Download attachment</a>':'<div class="count">Download unavailable: '+esc(m.linkError||'Could not create secure link')+'</div>')+'</div>':'')+'</article>').join(''):'<div class="empty">No messages or files on this order yet.</div>')+'</div><form id="orderReplyForm"><label>Reply to customer<textarea id="orderReplyText" class="field" rows="4" maxlength="4000" placeholder="Write a reply…"></textarea></label><label>Attach a file (ZIP supported)<input id="orderReplyFile" class="field" type="file" accept=".zip,application/zip,application/x-zip-compressed,*/*"></label><div id="orderReplyFileName" class="count"></div><button id="orderReplySend">Send reply / file</button><span id="orderReplyStatus" class="count"></span></form>';
+  $('orderChatBack').addEventListener('click',()=>openModule('orders'));
+  $('orderReplyFile').addEventListener('change',()=>{$('orderReplyFileName').textContent=$('orderReplyFile').files[0]?.name||''});
+  $('orderReplyForm').addEventListener('submit',async e=>{
+   e.preventDefault();const btn=$('orderReplySend'),status=$('orderReplyStatus'),body=$('orderReplyText').value.trim(),file=$('orderReplyFile').files[0]||null;
+   if(!body&&!file){status.textContent='Write a message or choose a file.';return}
+   btn.disabled=true;status.textContent='Sending securely…';let path=null;
+   try{
+    const {data:{user},error:userError}=await supabase.auth.getUser();
+    if(userError||!user?.id)throw new Error('Admin session not found. Please sign in again.');
+    let attachment=null;
+    if(file){
+     if(file.size<=0)throw new Error('The selected file is empty.');
+     const clean=String(file.name||'file').replace(/[^a-zA-Z0-9._-]/g,'_').slice(0,180);
+     path=orderId+'/'+user.id+'/'+crypto.randomUUID()+'_'+clean;
+     const upload=await supabase.storage.from('order-delivery-files').upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});
+     if(upload.error)throw upload.error;
+     attachment={attachment_path:path,attachment_name:file.name||clean,attachment_type:file.type||'application/octet-stream',attachment_size:file.size};
+    }
+    const row={order_id:orderId,sender_id:user.id,sender_type:'admin',body,...(attachment||{})};
+    const {error:insertError}=await supabase.from('order_messages').insert(row);
+    if(insertError){if(path)await supabase.storage.from('order-delivery-files').remove([path]);throw insertError}
+    await supabase.from('orders').update({updated_at:new Date().toISOString()}).eq('id',orderId);
+    await openOrderChat(orderId);
+   }catch(err){status.textContent='Send failed: '+(err.message||String(err))}
+   finally{btn.disabled=false}
+  });
+ }catch(err){$('moduleStatus').textContent='Could not open order chat: '+(err.message||String(err));$('moduleContent').innerHTML='<button class="secondary" id="orderChatBack">Back to orders</button><div class="empty">'+esc(err.message||String(err))+'</div>';$('orderChatBack').addEventListener('click',()=>openModule('orders'))}
+}
 async function openSupportThread(id,subject){
  activeSupportThread=id;$('moduleStatus').textContent='Loading conversation…';
  const {data,error}=await supabase.from('support_messages').select('id,sender_id,sender_type,body,attachment_name,created_at').eq('thread_id',id).order('created_at',{ascending:true}).limit(100);
@@ -337,7 +382,7 @@ async function openModule(key){
  $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 100 records. '+(data?.length||0)+' returned.');
  if(error){$('moduleContent').innerHTML='<div class="empty">'+esc(error.message)+'</div>';return}
  if(key==='orders'){
-  $('moduleContent').innerHTML=(data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+data.map(o=>'<tr><td>'+esc(o.order_code||o.id)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
+  $('moduleContent').innerHTML=(data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+data.map(o=>'<tr><td>'+esc(o.order_code||o.id)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button><button class="secondary" data-open-order-chat="'+esc(o.id)+'" style="margin:6px 0 0 6px">Chat & files</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
  }else if(key==='customers'){
   $('moduleContent').innerHTML='<input id="customerFilter" class="field" placeholder="Search username, name, Telegram ID or customer ID"><div id="customerRows"></div><div id="customerDetail" class="tile hidden" style="margin-top:18px"></div>';
   const draw=()=>{const q=$('customerFilter').value.toLowerCase();const filtered=(data||[]).filter(x=>[x.username,x.display_name,x.telegram_id,x.id].some(v=>String(v||'').toLowerCase().includes(q)));$('customerRows').innerHTML=filtered.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Customer</th><th>Telegram ID</th><th>Joined</th><th></th></tr></thead><tbody>'+filtered.map(x=>'<tr><td>'+esc(x.display_name||x.username||x.id)+'<div class="count">'+esc(x.username||'')+'</div></td><td>'+esc(x.telegram_id)+'</td><td>'+esc(x.created_at)+'</td><td><button class="secondary" data-customer="'+esc(x.id)+'">Manage</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No matching customers.</div>';};
@@ -347,6 +392,7 @@ async function openModule(key){
 }
 $('moduleContent').addEventListener('click',async e=>{
  const w=e.target.closest('[data-wallet-kind]');if(w){await reviewWallet(w.dataset.walletKind,w.dataset.walletId,w.dataset.decision);return}
+ const chat=e.target.closest('[data-open-order-chat]');if(chat){await openOrderChat(chat.dataset.openOrderChat);return}
  const o=e.target.closest('[data-save-order]');if(o){const sel=$('moduleContent').querySelector('[data-order-status="'+o.dataset.saveOrder+'"]');if(sel)await changeOrderStatus(o.dataset.saveOrder,sel.value)}
 });
 document.querySelectorAll('.module').forEach(card=>{
