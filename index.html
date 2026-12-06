@@ -142,10 +142,11 @@ async function openCatalogue(kind){
  const {data,error}=await supabase.from(cfg.table).select('id,category_id,sort_order,is_active,data').order('sort_order',{ascending:true}).limit(250);
  if(error){$('moduleStatus').textContent='Catalogue load failed: '+error.message;return}
  const rows=data||[];$('moduleStatus').textContent=rows.length+' '+(isCat?'categories':'products')+' · edits save directly under administrator RLS';
- $('moduleContent').innerHTML=rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>Name</th><th>Active</th><th>Sort</th><th>Edit</th></tr></thead><tbody>'+rows.map(row=>{
+ $('moduleContent').innerHTML='<div style="margin-bottom:14px"><button class="secondary" id="showProducts">Manage products</button> <button class="secondary" id="showCategories">Manage categories</button></div>'+(rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>Name</th><th>Active</th><th>Sort</th><th>Edit</th></tr></thead><tbody>'+rows.map(row=>{
   const d=row.data||{},name=d.name?.en||d.name||d.title?.en||d.title||row.id;
   return '<tr><td>'+esc(row.id)+'</td><td>'+esc(name)+'</td><td>'+ (row.is_active?'Yes':'No')+'</td><td>'+esc(row.sort_order)+'</td><td><button class="secondary" data-edit-catalog="'+esc(row.id)+'" data-kind="'+kind+'">Edit</button></td></tr>';
- }).join('')+'</tbody></table></div><div id="catalogEditor" class="tile hidden" style="margin-top:16px"></div>':'<div class="empty">No catalogue records found.</div>';
+ }).join('')+'</tbody></table></div><div id="catalogEditor" class="tile hidden" style="margin-top:16px"></div>' :'<div class="empty">No catalogue records found.</div>');
+ $('showProducts').onclick=()=>openCatalogue('products');$('showCategories').onclick=()=>openCatalogue('categories');
  $('moduleContent').querySelectorAll('[data-edit-catalog]').forEach(btn=>btn.addEventListener('click',()=>{
   const row=rows.find(x=>x.id===btn.dataset.editCatalog),ed=$('catalogEditor');ed.classList.remove('hidden');
   ed.innerHTML='<h3>Edit '+esc(row.id)+'</h3><label>Active <select id="catActive" class="field"><option value="true" '+(row.is_active?'selected':'')+'>Yes</option><option value="false" '+(!row.is_active?'selected':'')+'>No</option></select></label><label>Sort order<input id="catSort" class="field" type="number" value="'+esc(row.sort_order)+'"></label>'+(isCat?'':'<label>Category ID<input id="catParent" class="field" value="'+esc(row.category_id||'')+'"></label>')+'<label>Data (JSON)<textarea id="catData" class="field" rows="10"></textarea></label><button id="catSave">Save changes</button><span id="catMsg" class="count"></span>';
@@ -169,7 +170,7 @@ async function openModule(key){
   for(const name of ['deposits','withdrawals','transactions']){
    const cfg=modules[name],{data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
    const heading=document.createElement('h3');heading.textContent=cfg.title;$('moduleContent').appendChild(heading);
-   const holder=document.createElement('div');holder.innerHTML=error?'<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>':(name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,' '+name.slice(0,-1)));$('moduleContent').appendChild(holder);
+   const holder=document.createElement('div');holder.innerHTML=error?'<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>':(name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,name==='deposits'?'deposit':'withdrawal'));$('moduleContent').appendChild(holder);
   }
   $('moduleStatus').textContent='Wallet reviews use authenticated server-side approval functions. Confirm each decision carefully.';return;
  }
