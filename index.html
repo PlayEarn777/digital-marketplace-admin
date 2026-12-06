@@ -116,32 +116,80 @@ function renderWalletRows(rows,columns,kind){
  }).join('');
  return '<div class="table-wrap"><table class="data-table"><thead><tr>'+heads+'</tr></thead><tbody>'+body+'</tbody></table></div>';
 }
+let activeSupportThread=null;
+async function openSupportThread(id,subject){
+ activeSupportThread=id;$('moduleStatus').textContent='Loading conversation…';
+ const {data,error}=await supabase.from('support_messages').select('id,sender_id,sender_type,body,attachment_name,created_at').eq('thread_id',id).order('created_at',{ascending:true}).limit(100);
+ if(error){$('moduleStatus').textContent='Could not load messages: '+error.message;return}
+ const messages=data||[];
+ $('moduleTitle').textContent='Support · '+(subject||'Conversation');
+ $('moduleStatus').textContent='Conversation '+id+' · '+messages.length+' messages shown';
+ $('moduleContent').innerHTML='<button class="secondary" id="supportBack">Back to inbox</button><div style="display:grid;gap:10px;margin:16px 0">'+(messages.length?messages.map(m=>'<div class="tile"><div class="count">'+esc(m.sender_type)+' · '+esc(m.created_at)+'</div><p style="white-space:pre-wrap;color:var(--white)">'+esc(m.body)+'</p>'+(m.attachment_name?'<div class="count">Attachment: '+esc(m.attachment_name)+'</div>':'')+'</div>').join(''):'<div class="empty">No messages yet.</div>')+'</div><form id="supportReplyForm"><label>Reply to customer<textarea id="supportReplyText" class="field" rows="4" maxlength="10000" required placeholder="Write your reply…"></textarea></label><button id="supportReplySend">Send reply</button></form>';
+ $('supportBack').addEventListener('click',()=>openModule('support'));
+ $('supportReplyForm').addEventListener('submit',async e=>{
+  e.preventDefault();const btn=$('supportReplySend'),body=$('supportReplyText').value.trim();if(!body)return;
+  btn.disabled=true;
+  const {data:{user}}=await supabase.auth.getUser();
+  const result=await supabase.from('support_messages').insert({thread_id:id,sender_id:user.id,sender_type:'admin',body}).select('id').single();
+  btn.disabled=false;
+  if(result.error){$('moduleStatus').textContent='Reply failed: '+result.error.message;return}
+  await openSupportThread(id,subject);
+ });
+}
+async function openCatalogue(kind){
+ const isCat=kind==='categories',cfg=modules[kind];
+ $('moduleStatus').textContent='Loading catalogue…';
+ const {data,error}=await supabase.from(cfg.table).select('id,category_id,sort_order,is_active,data').order('sort_order',{ascending:true}).limit(250);
+ if(error){$('moduleStatus').textContent='Catalogue load failed: '+error.message;return}
+ const rows=data||[];$('moduleStatus').textContent=rows.length+' '+(isCat?'categories':'products')+' · edits save directly under administrator RLS';
+ $('moduleContent').innerHTML=rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>ID</th><th>Name</th><th>Active</th><th>Sort</th><th>Edit</th></tr></thead><tbody>'+rows.map(row=>{
+  const d=row.data||{},name=d.name?.en||d.name||d.title?.en||d.title||row.id;
+  return '<tr><td>'+esc(row.id)+'</td><td>'+esc(name)+'</td><td>'+ (row.is_active?'Yes':'No')+'</td><td>'+esc(row.sort_order)+'</td><td><button class="secondary" data-edit-catalog="'+esc(row.id)+'" data-kind="'+kind+'">Edit</button></td></tr>';
+ }).join('')+'</tbody></table></div><div id="catalogEditor" class="tile hidden" style="margin-top:16px"></div>':'<div class="empty">No catalogue records found.</div>';
+ $('moduleContent').querySelectorAll('[data-edit-catalog]').forEach(btn=>btn.addEventListener('click',()=>{
+  const row=rows.find(x=>x.id===btn.dataset.editCatalog),ed=$('catalogEditor');ed.classList.remove('hidden');
+  ed.innerHTML='<h3>Edit '+esc(row.id)+'</h3><label>Active <select id="catActive" class="field"><option value="true" '+(row.is_active?'selected':'')+'>Yes</option><option value="false" '+(!row.is_active?'selected':'')+'>No</option></select></label><label>Sort order<input id="catSort" class="field" type="number" value="'+esc(row.sort_order)+'"></label>'+(isCat?'':'<label>Category ID<input id="catParent" class="field" value="'+esc(row.category_id||'')+'"></label>')+'<label>Data (JSON)<textarea id="catData" class="field" rows="10"></textarea></label><button id="catSave">Save changes</button><span id="catMsg" class="count"></span>';
+  $('catData').value=JSON.stringify(row.data,null,2);
+  $('catSave').addEventListener('click',async()=>{
+   let parsed;try{parsed=JSON.parse($('catData').value)}catch(e){$('catMsg').textContent='Invalid JSON';return}
+   const patch={is_active:$('catActive').value==='true',sort_order:Number($('catSort').value),data:parsed,updated_at:new Date().toISOString()};
+   if(!Number.isInteger(patch.sort_order)){ $('catMsg').textContent='Sort order must be a whole number';return}
+   if(!isCat)patch.category_id=$('catParent').value.trim()||null;
+   const {error:saveError}=await supabase.from(cfg.table).update(patch).eq('id',row.id);
+   if(saveError){$('catMsg').textContent='Save failed: '+saveError.message;return}
+   $('catMsg').textContent='Saved. Refreshing…';await openCatalogue(kind);
+  });
+ }));
+}
 async function openModule(key){
  const view=$('moduleView');view.classList.remove('hidden');$('moduleGrid').classList.add('hidden');
  $('moduleTitle').textContent=key==='wallet'?'Wallet':modules[key]?.title||key;
  $('moduleStatus').textContent='Loading records securely…';$('moduleContent').innerHTML='';
  if(key==='wallet'){
-   for(const name of ['deposits','withdrawals','transactions']){
-     const cfg=modules[name];const {data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
-     const heading=document.createElement('h3');heading.textContent=cfg.title;$('moduleContent').appendChild(heading);
-     const holder=document.createElement('div');
-     holder.innerHTML=error?'<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>':(name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,' '+name.slice(0,-1)));
-     $('moduleContent').appendChild(holder);
-   }
-   $('moduleStatus').textContent='Wallet reviews use authenticated server-side approval functions. Confirm each decision carefully.';return;
+  for(const name of ['deposits','withdrawals','transactions']){
+   const cfg=modules[name],{data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
+   const heading=document.createElement('h3');heading.textContent=cfg.title;$('moduleContent').appendChild(heading);
+   const holder=document.createElement('div');holder.innerHTML=error?'<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>':(name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,' '+name.slice(0,-1)));$('moduleContent').appendChild(holder);
+  }
+  $('moduleStatus').textContent='Wallet reviews use authenticated server-side approval functions. Confirm each decision carefully.';return;
  }
  if(key==='support'){
-   const cfg=modules.threads;const {data,error}=await supabase.from(cfg.table).select('id,'+cfg.columns.join(',')).order('updated_at',{ascending:false}).limit(50);
-   $('moduleStatus').textContent=error?'Could not load support conversations.':'Latest 50 support conversations.';
-   $('moduleContent').innerHTML=error?'<div class="empty">'+esc(error.message)+'</div>':renderRows(data,cfg.columns);return;
+  const {data,error}=await supabase.from('support_threads').select('id,subject,status,created_at,updated_at,user_id').order('updated_at',{ascending:false}).limit(100);
+  $('moduleStatus').textContent=error?'Could not load support conversations.':'Select a conversation to read and reply.';
+  $('moduleContent').innerHTML=error?'<div class="empty">'+esc(error.message)+'</div>':((data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Subject</th><th>Status</th><th>Customer</th><th>Updated</th><th>Open</th></tr></thead><tbody>'+data.map(t=>'<tr><td>'+esc(t.subject||'Support request')+'</td><td>'+esc(t.status)+'</td><td>'+esc(t.user_id)+'</td><td>'+esc(t.updated_at)+'</td><td><button class="secondary" data-open-thread="'+esc(t.id)+'" data-subject="'+esc(t.subject||'Support request')+'">Open chat</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No support conversations yet.</div>');
+  $('moduleContent').querySelectorAll('[data-open-thread]').forEach(b=>b.addEventListener('click',()=>openSupportThread(b.dataset.openThread,b.dataset.subject)));return;
  }
+ if(key==='catalogue'){await openCatalogue('categories');const toggle=document.createElement('div');toggle.style.marginTop='14px';toggle.innerHTML='<button class="secondary" id="showProducts">Manage products</button> <button class="secondary" id="showCategories">Manage categories</button>';$('moduleContent').prepend(toggle);$('showProducts').onclick=()=>openCatalogue('products');$('showCategories').onclick=()=>openCatalogue('categories');return}
  const cfg=modules[key];if(!cfg){$('moduleStatus').textContent='Unknown module';return}
  const {data,error}=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('created_at',{ascending:false}).limit(100);
  $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 100 records. '+(data?.length||0)+' returned.');
  if(error){$('moduleContent').innerHTML='<div class="empty">'+esc(error.message)+'</div>';return}
  if(key==='orders'){
-  const rows=data||[];
-  $('moduleContent').innerHTML=rows.length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+rows.map(o=>'<tr><td>'+esc(o.order_code||o.id)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
+  $('moduleContent').innerHTML=(data||[]).length?'<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount</th><th>Customer ID</th><th>Created</th><th>Status / action</th></tr></thead><tbody>'+data.map(o=>'<tr><td>'+esc(o.order_code||o.id)+'</td><td>'+esc(o.total)+' '+esc(o.currency)+'</td><td>'+esc(o.user_id)+'</td><td>'+esc(o.created_at)+'</td><td><select class="field" style="min-width:145px;padding:8px;margin:0" data-order-status="'+esc(o.id)+'">'+['pending','paid','processing','completed','cancelled','refunded','disputed'].map(s=>'<option value="'+s+'" '+(o.status===s?'selected':'')+'>'+s+'</option>').join('')+'</select><button class="secondary" data-save-order="'+esc(o.id)+'" style="margin-top:6px">Save status</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No orders found.</div>';
+ }else if(key==='customers'){
+  $('moduleContent').innerHTML='<input id="customerFilter" class="field" placeholder="Search username, name, Telegram ID or customer ID"><div id="customerRows"></div>';
+  const draw=()=>{const q=$('customerFilter').value.toLowerCase();const filtered=(data||[]).filter(x=>[x.username,x.display_name,x.telegram_id,x.id].some(v=>String(v||'').toLowerCase().includes(q)));$('customerRows').innerHTML=renderRows(filtered,cfg.columns)};
+  $('customerFilter').addEventListener('input',draw);draw();
  }else $('moduleContent').innerHTML=renderRows(data,cfg.columns);
 }
 $('moduleContent').addEventListener('click',async e=>{
