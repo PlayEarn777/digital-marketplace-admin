@@ -58,6 +58,53 @@ button.secondary{background:rgba(114,168,255,.11);color:#dcecff;border:1px solid
 @media(max-width:390px){.grid{grid-template-columns:1fr}.top{align-items:flex-start;flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 </style>
+
+<style id="appearance-only-admin-theme">
+:root{color-scheme:dark;--bg:#090A0D;--panel:#12141A;--line:#22252E;--muted:#8E929F;--white:#F4F4F6;--accent:#4F46E5;--green:#10B981}
+html,body{background:#090A0D!important;color:#F4F4F6!important;font-family:Inter,"Plus Jakarta Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+body{background:radial-gradient(ellipse at 15% -20%,rgba(79,70,229,.10),transparent 45%),#090A0D!important}
+main{max-width:1480px}
+.brand{letter-spacing:-.45px}.brand span{color:#818CF8;text-shadow:none}
+.pill{border:1px solid #292D38;background:#171A22;color:#A7AAB5;border-radius:999px}
+.panel,.tile{background:#12141A!important;border:1px solid #22252E!important;border-radius:10px!important;box-shadow:none!important}
+.panel{padding:22px}
+.login{border-color:#303441!important}
+h1,h2,h3,strong{color:#F4F4F6;letter-spacing:-.035em}
+p,.count,.small,.foot{color:#8E929F}
+.field,input,select,textarea{background:#0D0F14!important;color:#F4F4F6!important;border:1px solid #292D38!important;border-radius:8px!important}
+.field:focus,input:focus,select:focus,textarea:focus{border-color:#4F46E5!important;box-shadow:0 0 0 3px rgba(79,70,229,.16)!important;outline:0}
+button{background:#4F46E5!important;color:#fff!important;border-radius:8px!important;box-shadow:none!important;transition:background-color .15s,border-color .15s,transform .15s}
+button:hover{background:#4338CA!important;transform:translateY(-1px);box-shadow:none!important}
+button:active{transform:translateY(0)}
+button.secondary{background:#191C25!important;color:#D7D9E0!important;border:1px solid #303441!important}
+button.secondary:hover{background:#222632!important}
+.grid{grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:12px}
+.tile{min-height:132px;padding:18px;transition:border-color .15s,background-color .15s}
+.tile:before{display:none}
+.module:hover,.module:focus{transform:translateY(-2px);border-color:#4F46E5!important;background:#151823!important;outline:none;box-shadow:none}
+.module h3{font-size:15px;letter-spacing:-.02em}
+.module p{font-size:12px;line-height:1.55}
+.section-title{font-size:15px;letter-spacing:-.02em;text-transform:uppercase;color:#A8ADBA}
+.status{color:#10B981;font-size:11px;letter-spacing:.07em;font-weight:750}
+.data-table{border-collapse:separate;border-spacing:0;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
+.data-table th{background:#171A22;color:#A5A9B5;font-size:10px;text-transform:uppercase;letter-spacing:.07em;font-weight:700}
+.data-table th,.data-table td{padding:11px 12px;border-bottom:1px solid #22252E}
+.data-table td{color:#E4E5EA}
+.data-table tbody tr{transition:background-color .15s}
+.data-table tbody tr:hover{background:#171A22}
+.table-wrap{border:1px solid #22252E;border-radius:10px;background:#0D0F14}
+.empty,.notice{background:#151821!important;border:1px solid #292D38!important;border-radius:10px;color:#AEB2BE}
+.count{font-variant-numeric:tabular-nums;font-family:"JetBrains Mono",ui-monospace,monospace}
+.module-badge,#notificationBadge{box-shadow:none!important}
+#moduleView{border-color:#292D38!important;animation:moduleFade .18s ease-out both}
+@keyframes moduleFade{from{opacity:.7;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+#moduleTitle{letter-spacing:-.04em}
+.foot{border-top:1px solid #22252E}
+@media(min-width:900px){#dashboard>.top{align-items:center}#dashboard>.panel:not(#moduleView){width:calc(50% - 7px);margin-right:7px;vertical-align:top}}
+@media(max-width:650px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.tile{padding:14px;min-height:120px}.panel{padding:16px}}
+@media(max-width:390px){.grid{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+</style>
 </head>
 <body><main>
 <header class="top"><div class="brand">DIGITAL <span>MARKETPLACE</span></div><div class="pill">ADMIN CONTROL CENTER</div></header>
