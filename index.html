@@ -104,7 +104,7 @@ $('logout').addEventListener('click',async()=>{await supabase.auth.signOut();$('
 const modules={
  orders:{title:'Orders & delivery',table:'orders',columns:['id','order_code','status','total','currency','created_at','user_id']},
  customers:{title:'Customers',table:'profiles',columns:['username','display_name','telegram_id','referral_code','created_at','id']},
- deposits:{title:'Deposits',table:'deposits',columns:['amount','currency','payment_method','payment_reference','status','created_at','user_id']},
+ deposits:{title:'Deposits',table:'deposits',columns:['amount','currency','payment_method','payment_reference','customer_message','status','created_at','user_id','username','display_name']},
  withdrawals:{title:'Withdrawals',table:'withdrawals',columns:['amount','currency','payment_method','destination','status','created_at','user_id']},
  transactions:{title:'Wallet transactions',table:'wallet_transactions',columns:['transaction_type','amount','status','reference','description','created_at','user_id']},
  categories:{title:'Catalogue categories',table:'catalog_categories',columns:['id','sort_order','is_active','data']},
@@ -145,7 +145,8 @@ function renderWalletRows(rows,columns,kind){
  const heads=columns.map(c=>'<th>'+esc(c.replaceAll('_',' '))+'</th>').join('')+'<th>Admin action</th>';
  const body=rows.map(row=>{
   let actions='—';
-  if(kind==='deposit'&&['pending','under_review'].includes(row.status))actions='<button class="secondary" data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="approve">Approve</button> <button data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="reject">Reject</button>';
+  if(kind==='deposit'&&row.proof_path)actions='<button class="secondary" data-deposit-proof="'+esc(row.id)+'">View screenshot</button> ';
+  if(kind==='deposit'&&['pending','under_review'].includes(row.status))actions+='<button class="secondary" data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="approve">Approve</button> <button data-wallet-kind="deposit" data-wallet-id="'+esc(row.id)+'" data-decision="reject">Reject</button>';
   if(kind==='withdrawal'&&row.status==='pending')actions='<button class="secondary" data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="approve">Approve</button> <button data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="reject">Reject</button>';
   if(kind==='withdrawal'&&row.status==='approved')actions='<button data-wallet-kind="withdrawal" data-wallet-id="'+esc(row.id)+'" data-decision="paid">Mark paid</button>';
   return '<tr>'+columns.map(k=>'<td>'+esc(row[k])+'</td>').join('')+'<td>'+unreadEventBadge(kind,row.id)+actions+'</td></tr>';
@@ -374,19 +375,26 @@ async function openModule(key){
  if(key==='customers')await markAdminEventsRead(['registration']);
  if(key==='wallet')await markAdminEventsRead(['deposit','withdrawal']);
  if(key==='wallet'){
+  let queue=null,queueError=null;
+  try{queue=await walletAction('get_admin_wallet_queue')}catch(e){queueError=e}
   for(const name of ['deposits','withdrawals','transactions']){
-   const cfg=modules[name],{data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
+   const cfg=modules[name];let data=null,error=null;
+   if(name==='transactions'){
+    const result=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
+    data=result.data;error=result.error;
+   }else if(queueError)error=queueError;
+   else data=queue?.[name]||[];
    const heading=document.createElement('h3');heading.textContent=cfg.title;$('moduleContent').appendChild(heading);
    const holder=document.createElement('div');
    if(error)holder.innerHTML='<div class="empty">Could not load '+esc(cfg.title)+': '+esc(error.message)+'</div>';
    else if(name==='deposits'){
-    holder.innerHTML='<input id="depositTxSearch" class="field" style="margin-bottom:10px" placeholder="Search deposit by Transaction ID (TXID), Deposit ID or Customer ID"><div id="depositTxHint" class="count" style="margin:0 0 10px">Showing '+(data||[]).length+' latest deposit requests</div><div id="depositRows"></div>';
-    const drawDeposits=()=>{const q=($('depositTxSearch').value||'').trim().toLowerCase();const filtered=(data||[]).filter(row=>[row.payment_reference,row.id,row.user_id].some(v=>String(v||'').toLowerCase().includes(q)));$('depositTxHint').textContent='Showing '+filtered.length+' of '+(data||[]).length+' loaded deposit requests';$('depositRows').innerHTML=renderWalletRows(filtered,cfg.columns,'deposit')};
+    holder.innerHTML='<input id="depositTxSearch" class="field" style="margin-bottom:10px" placeholder="Search deposit by Transaction ID (TXID), Deposit ID or Customer ID"><div id="depositTxHint" class="count" style="margin:0 0 10px">Showing '+(data||[]).length+' pending deposit requests</div><div id="depositRows"></div>';
+    const drawDeposits=()=>{const q=($('depositTxSearch').value||'').trim().toLowerCase();const filtered=(data||[]).filter(row=>[row.payment_reference,row.id,row.user_id,row.username,row.display_name].some(v=>String(v||'').toLowerCase().includes(q)));$('depositTxHint').textContent='Showing '+filtered.length+' of '+(data||[]).length+' pending deposit requests';$('depositRows').innerHTML=renderWalletRows(filtered,cfg.columns,'deposit')};
     $('depositTxSearch').addEventListener('input',drawDeposits);drawDeposits();
    }else holder.innerHTML=name==='transactions'?renderRows(data,cfg.columns):renderWalletRows(data,cfg.columns,'withdrawal');
    $('moduleContent').appendChild(holder);
   }
-  $('moduleStatus').textContent='Wallet reviews use authenticated server-side approval functions. Confirm each decision carefully.';return;
+  $('moduleStatus').textContent='Deposit requests include customer notes and private screenshot links. Reviews use secure server-side approval functions.';return;
  }
  if(key==='support'){
   const [{data:threads,error},{data:notices}]=await Promise.all([
@@ -421,6 +429,7 @@ async function openModule(key){
 }
 $('moduleContent').addEventListener('click',async e=>{
  const notice=e.target.closest('[data-mark-admin-event]');if(notice){const type=notice.dataset.markAdminEvent,id=notice.dataset.markAdminId;notice.remove();await markAdminEventsRead([type],null,id);return}
+ const proof=e.target.closest('[data-deposit-proof]');if(proof){const tab=window.open('about:blank','_blank');try{const result=await walletAction('get_deposit_proof_url',{deposit_id:proof.dataset.depositProof});if(!result?.signed_url)throw new Error('Screenshot link unavailable');if(tab)tab.location.href=result.signed_url;else $('moduleStatus').textContent='Allow pop-ups to open the private screenshot.';}catch(err){if(tab)tab.close();$('moduleStatus').textContent='Could not open deposit screenshot: '+err.message;}return}
  const w=e.target.closest('[data-wallet-kind]');if(w){await reviewWallet(w.dataset.walletKind,w.dataset.walletId,w.dataset.decision);return}
  const chat=e.target.closest('[data-open-order-chat]');if(chat){await openOrderChat(chat.dataset.openOrderChat);return}
  const o=e.target.closest('[data-save-order]');if(o){const sel=$('moduleContent').querySelector('[data-order-status="'+o.dataset.saveOrder+'"]');if(sel)await changeOrderStatus(o.dataset.saveOrder,sel.value)}
