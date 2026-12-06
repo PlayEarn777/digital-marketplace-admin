@@ -27,11 +27,11 @@ h1{font-size:clamp(26px,5vw,38px);margin:8px 0}p{color:var(--muted);line-height:
 <div class="panel" id="pushPanel"><strong>Android & PC push alerts</strong><p id="pushStatus">Enable notifications separately on each device (Android phone and PC) to receive new orders, customer messages and wallet alerts even when the admin panel is closed.</p><button id="enablePush" class="secondary" type="button">Enable push on this device</button></div>
 <h2 class="section-title">Management modules</h2>
 <div class="grid" id="moduleGrid">
-<article class="tile module" data-module="orders" role="button" tabindex="0"><h3>Orders & delivery</h3><p>Open orders, inspect details and delivery status.</p></article>
-<article class="tile module" data-module="customers" role="button" tabindex="0"><h3>Customers</h3><p>Browse registered accounts and profile activity.</p></article>
-<article class="tile module" data-module="wallet" role="button" tabindex="0"><h3>Wallet</h3><p>Review deposits, withdrawals and transactions.</p></article>
+<article class="tile module" data-module="orders" role="button" tabindex="0" style="position:relative"><span data-section-badge="orders" class="module-badge" style="display:none;position:absolute;top:12px;right:12px;min-width:25px;height:25px;padding:0 7px;border-radius:99px;background:#e32636;color:#fff;font-weight:900;font-size:12px;align-items:center;justify-content:center">0</span><h3>Orders & delivery</h3><p>Open orders, inspect details and delivery status.</p></article>
+<article class="tile module" data-module="customers" role="button" tabindex="0" style="position:relative"><span data-section-badge="customers" class="module-badge" style="display:none;position:absolute;top:12px;right:12px;min-width:25px;height:25px;padding:0 7px;border-radius:99px;background:#e32636;color:#fff;font-weight:900;font-size:12px;align-items:center;justify-content:center">0</span><h3>Customers</h3><p>Browse registered accounts and profile activity.</p></article>
+<article class="tile module" data-module="wallet" role="button" tabindex="0" style="position:relative"><span data-section-badge="wallet" class="module-badge" style="display:none;position:absolute;top:12px;right:12px;min-width:25px;height:25px;padding:0 7px;border-radius:99px;background:#e32636;color:#fff;font-weight:900;font-size:12px;align-items:center;justify-content:center">0</span><h3>Wallet</h3><p>Review deposits, withdrawals and transactions.</p></article>
 <article class="tile module" data-module="catalogue" role="button" tabindex="0"><h3>Catalogue</h3><p>Browse categories and products.</p></article>
-<article class="tile module" data-module="support" role="button" tabindex="0"><h3>Support inbox</h3><p>View support conversations and recent messages.</p></article>
+<article class="tile module" data-module="support" role="button" tabindex="0" style="position:relative"><span data-section-badge="support" class="module-badge" style="display:none;position:absolute;top:12px;right:12px;min-width:25px;height:25px;padding:0 7px;border-radius:99px;background:#e32636;color:#fff;font-weight:900;font-size:12px;align-items:center;justify-content:center">0</span><h3>Support inbox</h3><p>View support conversations and recent messages.</p></article>
 <article class="tile module" data-module="settings" role="button" tabindex="0"><h3>Platform settings</h3><p>View shared marketplace configuration.</p></article>
 <article class="tile module" data-module="notifications" role="button" tabindex="0" style="position:relative"><span id="notificationBadge" style="display:none;position:absolute;top:12px;right:12px;min-width:27px;height:27px;padding:0 7px;border-radius:99px;background:#e32636;color:white;font-weight:900;font-size:13px;align-items:center;justify-content:center;box-shadow:0 0 0 2px #121d31">0</span><h3>Notifications</h3><p>New registrations, orders, customer messages, deposits and withdrawals.</p></article>
 </div>
@@ -192,6 +192,7 @@ async function openCustomer(id){
 async function openOrderChat(orderId){
  $('moduleStatus').textContent='Loading order conversation and attachments…';
  try{
+  await markAdminEventsRead(['order_message'],orderId);
   const {data:order,error:orderError}=await supabase.from('orders').select('id,order_code,user_id').eq('id',orderId).single();
   if(orderError)throw orderError;
   const {data:messages,error}=await supabase.from('order_messages').select('id,order_id,sender_id,sender_type,body,attachment_path,attachment_name,attachment_type,attachment_size,created_at').eq('order_id',orderId).order('created_at',{ascending:true}).limit(300);
@@ -288,16 +289,25 @@ function playNotificationSound(){
   const p=notificationAudio.play();if(p&&p.catch)p.catch(()=>{});
  }catch(e){}
 }
+function setSectionBadge(section,count){const b=document.querySelector('[data-section-badge="'+section+'"]');if(!b)return;b.textContent=count>99?'99+':String(count);b.style.display=count?'inline-flex':'none'}
 async function refreshNotificationBadge(playOnIncrease=false){
- const {data,error}=await supabase.from('admin_notifications').select('id,read_at,created_at').order('created_at',{ascending:false}).limit(150);
+ const {data,error}=await supabase.from('admin_notifications').select('id,event_type,metadata,read_at,created_at').order('created_at',{ascending:false}).limit(1000);
  if(error)return;
- const unread=(data||[]).filter(n=>!n.read_at).length;
+ const rows=data||[],unreadRows=rows.filter(n=>!n.read_at),unread=unreadRows.length;
+ const counts={orders:0,customers:0,wallet:0,support:0};
+ unreadRows.forEach(n=>{if(n.event_type==='order'||n.event_type==='order_message')counts.orders++;else if(n.event_type==='registration')counts.customers++;else if(n.event_type==='deposit'||n.event_type==='withdrawal')counts.wallet++;else if(n.event_type==='message')counts.support++;});
+ Object.keys(counts).forEach(k=>setSectionBadge(k,counts[k]));
  const badge=$('notificationBadge');
  if(badge){badge.textContent=unread>99?'99+':String(unread);badge.style.display=unread?'inline-flex':'none'}
- const newest=data?.[0]?.id||null;
+ const newest=rows[0]?.id||null;
  if(playOnIncrease&&lastNewestNotification!==null&&newest&&newest!==lastNewestNotification)playNotificationSound();
- lastUnreadCount=unread;
- lastNewestNotification=newest;
+ lastUnreadCount=unread;lastNewestNotification=newest;
+}
+async function markAdminEventsRead(types,orderId){
+ const {data,error}=await supabase.from('admin_notifications').select('id,metadata').in('event_type',types).is('read_at',null).limit(1000);
+ if(error)return;
+ const ids=(data||[]).filter(n=>!orderId||n.metadata?.order_id===orderId).map(n=>n.id);
+ if(ids.length){await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).in('id',ids);refreshNotificationBadge(false);}
 }
 function startNotificationMonitoring(){
  refreshNotificationBadge(false);
@@ -353,6 +363,9 @@ async function openModule(key){
  $('moduleTitle').textContent=key==='wallet'?'Wallet':modules[key]?.title||key;
  $('moduleStatus').textContent='Loading records securely…';$('moduleContent').innerHTML='';
  if(key==='notifications'){await openNotifications();return}
+ if(key==='orders')await markAdminEventsRead(['order']);
+ if(key==='customers')await markAdminEventsRead(['registration']);
+ if(key==='wallet')await markAdminEventsRead(['deposit','withdrawal']);
  if(key==='wallet'){
   for(const name of ['deposits','withdrawals','transactions']){
    const cfg=modules[name],{data,error}=await supabase.from(cfg.table).select(name==='deposits'||name==='withdrawals'?'id,'+cfg.columns.join(','):cfg.columns.join(',')).order('created_at',{ascending:false}).limit(50);
