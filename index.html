@@ -91,7 +91,7 @@ button{background:linear-gradient(112deg,#8B5CF6,#22D3EE)!important;color:#08081
 <section id="login" class="panel login">
 <div class="pill">PRIVATE ADMIN ACCESS</div><h1>Welcome back</h1><p>Sign in with your existing administrator account. Access is verified by the backend.</p>
 <form id="loginForm"><label>Email<input id="email" class="field" type="email" autocomplete="username" required></label><label>Password<input id="password" class="field" type="password" autocomplete="current-password" required></label><button id="loginBtn" class="wide">Sign in securely</button></form>
-<div id="loginMsg" class="notice" role="status">Connect to the admin TEST environment.</div>
+<div id="loginMsg" class="notice" role="status">Connect to the admin MAIN production environment.</div>
 </section>
 <section id="dashboard" class="hidden">
 <div class="top"><div><div class="status">● SECURE SESSION</div><h1>Control center</h1><p>Manage your marketplace from one independent panel.</p></div><button id="logout" class="secondary">Sign out</button></div>
@@ -113,12 +113,12 @@ button{background:linear-gradient(112deg,#8B5CF6,#22D3EE)!important;color:#08081
 </section>
 <div class="panel"><strong>Admin access</strong><p>Module data is loaded through your signed-in administrator session and existing database access policies. Sensitive wallet decisions and order changes will be enabled only through verified server-side actions.</p></div>
 </section>
-<div class="foot">Independent admin app · TEST environment · Never share your password or verification codes.</div>
+<div class="foot">Independent admin app · MAIN production environment · Never share your password or verification codes.</div>
 </main>
 <script type="module">
 import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
-const SUPABASE_URL='https://xsplpdmycgzknpjujxes.supabase.co';
-const SUPABASE_KEY='sb_publishable_F63PGutizwy3D1-GU6LoFw_bpvwQb9a';
+const SUPABASE_URL='https://svnhtntphdbmcyshrcgk.supabase.co';
+const SUPABASE_KEY='sb_publishable_tMI1eO5SGgRL8pWt8GJpzQ_ne3k4Lsy';
 const VAPID_PUBLIC_KEY='BG04sAMHjgstv4V4CQptuwagnCwn5UmkmCvb8joz8C9Yk4GHmV6NmqizWR8mnvYkhcI04sUL63hiaADROxqUU9Q'.replace(/ /g,'');
 const supabase=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const $=id=>document.getElementById(id);
@@ -161,7 +161,7 @@ async function verifyAdmin(session){
   $('connection').textContent='Admin permission check failed. '+(error?.message||data?.error||'Access was not confirmed.');
   await supabase.auth.signOut();$('dashboard').classList.add('hidden');$('login').classList.remove('hidden');message('Your account could not be verified as an administrator. Please check the account or contact the project owner.');return;
  }
- $('connection').textContent='Connected to TEST backend. Administrator permission confirmed.';
+ $('connection').textContent='Connected to MAIN production backend. Administrator permission confirmed.';
  updatePushStatus();
  startNotificationMonitoring();
 }
