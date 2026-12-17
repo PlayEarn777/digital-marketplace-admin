@@ -388,10 +388,55 @@ async function openCatalogue(kind){
   // Product edit buttons are attached after each folder render.
  }
  if(isCat){
-  const openEditor=row=>{
-   const ed=$('catalogEditor');ed.classList.remove('hidden');ed.innerHTML='<h3>Edit '+esc(row.id)+'</h3><label>Active<select id="catActive" class="field"><option value="true" '+(row.is_active?'selected':'')+'>Yes</option><option value="false" '+(!row.is_active?'selected':'')+'>No</option></select></label><label>Sort order<input id="catSort" class="field" type="number" value="'+esc(row.sort_order??0)+'"></label><label>Data (JSON)<textarea id="catData" class="field" rows="12"></textarea></label><button id="catSave">Save changes</button><span id="catMsg" class="count"></span>';$('catData').value=JSON.stringify(row.data,null,2);$('catSave').onclick=async()=>{let parsed;try{parsed=JSON.parse($('catData').value)}catch(e){$('catMsg').textContent='Invalid JSON';return}const patch={is_active:$('catActive').value==='true',sort_order:Number($('catSort').value),data:parsed,updated_at:new Date().toISOString()};if(!Number.isInteger(patch.sort_order)){$('catMsg').textContent='Sort order must be a whole number';return}const {error}=await supabase.from('catalog_categories').update(patch).eq('id',row.id);if(error){$('catMsg').textContent='Save failed: '+error.message;return}await openCatalogue('categories')};
+  const uploadCategoryLogo=async(file,categoryId)=>{
+   if(!file)return null;
+   if(!file.type.startsWith('image/'))throw new Error('Please choose an image file.');
+   if(file.size>5*1024*1024)throw new Error('Logo must be 5 MB or smaller.');
+   const ext=(file.name.split('.').pop()||'png').toLowerCase().replace(/[^a-z0-9]/g,'')||'png';
+   const path='category-logos/'+categoryId+'/'+crypto.randomUUID()+'.'+ext;
+   const {error}=await supabase.storage.from('backend-designs').upload(path,file,{contentType:file.type,upsert:false});
+   if(error)throw error;
+   return supabase.storage.from('backend-designs').getPublicUrl(path).data.publicUrl;
   };
-  $('moduleContent').querySelectorAll('[data-edit-catalog]').forEach(btn=>btn.onclick=()=>{const row=rows.find(x=>x.id===btn.dataset.editCatalog);if(row)openEditor(row)});
+  const categoryForm=(row)=>{
+   const ed=$('catalogEditor'),d=row?.data||{},name=d.name||{},desc=d.desc||{};
+   ed.classList.remove('hidden');
+   ed.innerHTML='<h3>'+(row?'Edit main category':'Create main category')+'</h3>'+
+    '<label>Category ID<input id="catId" class="field" maxlength="64" '+(row?'value="'+esc(row.id)+'" disabled':'placeholder="e.g. design-services"')+'></label>'+
+    '<label>Category name (English)<input id="catNameEn" class="field" maxlength="100" value="'+esc(name.en||name||'')+'" placeholder="Category name"></label>'+
+    '<label>Category name (Chinese)<input id="catNameZh" class="field" maxlength="100" value="'+esc(name.zh||'')+'" placeholder="类别名称"></label>'+
+    '<label>Description (English)<textarea id="catDescEn" class="field" rows="3">'+esc(desc.en||'')+'</textarea></label>'+
+    '<label>Description (Chinese)<textarea id="catDescZh" class="field" rows="3">'+esc(desc.zh||'')+'</textarea></label>'+
+    '<label>Category logo image<input id="catLogoFile" class="field" type="file" accept="image/*"></label>'+
+    '<label>Or logo image URL / icon<input id="catIcon" class="field" value="'+esc(d.icon||'')+'" placeholder="Image URL or emoji"></label>'+
+    (row?'<label>Active<select id="catActive" class="field"><option value="true" '+(row.is_active?'selected':'')+'>Yes</option><option value="false" '+(!row.is_active?'selected':'')+'>No</option></select></label>':'')+
+    '<label>Sort order<input id="catSort" class="field" type="number" value="'+esc(row?.sort_order??(rows.length?Math.max(...rows.map(x=>Number(x.sort_order)||0))+1:0))+'"></label>'+
+    '<button id="catSave">'+(row?'Save category':'Create category')+'</button> <button type="button" class="secondary" id="catCancel">Cancel</button> <span id="catMsg" class="count"></span>';
+   $('catCancel').onclick=()=>ed.classList.add('hidden');
+   $('catSave').onclick=async()=>{
+    const msg=$('catMsg'),btn=$('catSave');btn.disabled=true;msg.textContent='Saving…';
+    try{
+     const id=(row?row.id:$('catId').value).trim().toLowerCase();
+     const en=$('catNameEn').value.trim(),zh=$('catNameZh').value.trim();
+     if(!id||!en)throw new Error('Category ID and English name are required.');
+     if(!/^[a-z0-9][a-z0-9-]{1,63}$/.test(id))throw new Error('Use 2–64 lowercase letters, numbers or hyphens for the category ID.');
+     const sort=Number($('catSort').value);if(!Number.isInteger(sort))throw new Error('Sort order must be a whole number.');
+     const file=$('catLogoFile').files[0];let icon=$('catIcon').value.trim()||'📁';
+     if(file)icon=await uploadCategoryLogo(file,id);
+     const data={...(row?.data||{}),id,name:{en,zh:zh||en},desc:{...(row?.data?.desc||{}),en:$('catDescEn').value.trim(),zh:$('catDescZh').value.trim()},icon,subs:Array.isArray(row?.data?.subs)?row.data.subs:[]};
+     const patch={id,sort_order:sort,is_active:row?$('catActive').value==='true':true,data,updated_at:new Date().toISOString()};
+     const result=row?await supabase.from('catalog_categories').update({sort_order:patch.sort_order,is_active:patch.is_active,data,updated_at:patch.updated_at}).eq('id',row.id):await supabase.from('catalog_categories').insert(patch);
+     if(result.error)throw result.error;
+     msg.textContent=row?'Category saved.':'Category created.';
+     await openCatalogue('categories');
+    }catch(e){msg.textContent='Save failed: '+(e.message||String(e));btn.disabled=false}
+   };
+  };
+  $('moduleContent').querySelectorAll('[data-edit-catalog]').forEach(btn=>btn.onclick=()=>{const row=rows.find(x=>x.id===btn.dataset.editCatalog);if(row)categoryForm(row)});
+  const createBtn=document.createElement('button');createBtn.type='button';createBtn.className='primary';createBtn.textContent='＋ Create main category';
+  const manager=$('moduleContent').querySelector('.tile');
+  if(manager)manager.insertAdjacentElement('afterbegin',createBtn);
+  createBtn.onclick=()=>categoryForm(null);
  }
 }
 
@@ -542,7 +587,7 @@ async function openModule(key){
   $('moduleContent').innerHTML=rows.length?'<div style="display:grid;gap:10px">'+rows.map(t=>{const p=profileMap[t.user_id]||{},name=p.display_name||p.username||('Customer '+String(t.user_id).slice(0,8)),c=counts[t.user_id]||{message:0};return '<article class="tile"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><b>'+esc(name)+'</b><span>'+blueBadge(c.message,'Unread messages')+'</span></div><div class="count" style="margin-top:5px">'+esc(p.username?'@'+p.username:'')+' · '+esc(t.status)+' · '+esc(t.updated_at)+'</div><p style="margin:8px 0">'+esc(t.subject||'Support request')+'</p><button class="secondary" data-open-thread="'+esc(t.id)+'" data-subject="'+esc(name+' · '+(t.subject||'Support request'))+'">Open chat</button></article>'}).join('')+'</div>':'<div class="empty">No support conversations yet.</div>';
   $('moduleContent').querySelectorAll('[data-open-thread]').forEach(b=>b.addEventListener('click',async()=>{const t=rows.find(x=>x.id===b.dataset.openThread);if(t)await supabase.from('admin_notifications').update({read_at:new Date().toISOString()}).eq('customer_id',t.user_id).eq('event_type','message').is('read_at',null);await openSupportThread(b.dataset.openThread,b.dataset.subject)}));return;
  }
- if(key==='catalogue'){await openCatalogue('categories');const toggle=document.createElement('div');toggle.style.marginTop='14px';toggle.innerHTML='<button class="secondary" id="showProducts">Manage products</button> <button class="secondary" id="showCategories">Manage categories</button>';$('moduleContent').prepend(toggle);$('showProducts').onclick=()=>openCatalogue('products');$('showCategories').onclick=()=>openCatalogue('categories');return}
+ if(key==='catalogue'){await openCatalogue('categories');return}
  const cfg=modules[key];if(!cfg){$('moduleStatus').textContent='Unknown module';return}
  const {data,error}=await supabase.from(cfg.table).select(cfg.columns.join(',')).order('created_at',{ascending:false}).limit(key==='orders'?1000:100);
  $('moduleStatus').textContent=error?'Could not load records.':('Showing up to 1000 records. '+(data?.length||0)+' returned.');
